@@ -1,0 +1,11 @@
+# argparse          log_generator            : options en ligne de commande
+# collections       analysis                 : defaultdict
+# datetime          parser, log_generator    : horodatages
+# ipaddress         parser                   : validation des adresses IP
+# itertools         log_generator            : islice (découpage du flux)
+# json              parser, log_generator    : payloads JSON
+# math              log_generator            : ceil (lignes par fichier)
+# pathlib           ingestion, log_generator : manipulation des chemins
+# random            log_generator            : génération aléatoire reproductible
+# re                parser                   : expressions régulières
+# typing            log_generator            : annotations de type
