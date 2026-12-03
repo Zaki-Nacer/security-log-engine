@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Jeu de données de logs (Module 1)
+# Le gros volume se régénère avec log_generator.py : on ne le versionne pas.
+data/generated/
+# Seul le petit échantillon de démonstration est versionné.
+!data/sample.log
