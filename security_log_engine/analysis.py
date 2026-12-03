@@ -65,21 +65,30 @@ class Analyseloger:
         self.total_logs += 1
         self.compteurs_par_niveau[log["level"]] += 1
         #On rajoute l'ip dans les ip_actives si elle était pas déjà dedans (étant un set, il n'y aura pas de doublon)
-        self.ip_actives.add(log["source_ip"])
+        self.ip_actives.add(log["ip"])
 
         # Si du coup l'information que la log nous donne est soit une erreur soit critical alors on rajoute juste cette ip dans le set d'ip_erreur 
         # pour retenir quelle ip génère des erreurs
         if log["level"] in ("ERROR", "CRITICAL"):
-            self.ip_erreur.add(log["source_ip"])
+            self.ip_erreur.add(log["ip"])
 
 
 
     def detecter_force_brut(self, log: dict) -> tuple[int, dict | None]:
         """Suit les échecs par IP-utilisateur et alerte une fois par série."""
         # Identification du couple et on récupère son compteur d'échecs, ou on l'instancie a 0 si ce couple n'a pas encore été rencontré.
-        couple = (log["source_ip"], log["user_id"])
+        couple = (log["ip"], log["user"])
         nb_echecs = self.echecs_par_couple.get(couple, 0)
         payload = log["payload"]
+
+        if isinstance(payload, dict) and payload.get("event") in (
+            "login_failed", "login_success"
+        ):
+            payload = {
+                **payload,
+                "event": "login",
+                "result": "success" if payload["event"] == "login_success" else "failure",
+            }
 
         # Un événement système/réseau n'interrompt pas une série de logins.
         if not isinstance(payload, dict) or payload.get("event") != "login":
@@ -101,8 +110,8 @@ class Analyseloger:
         alerte = {
             "type": "force_brute",
             "timestamp": log["timestamp"],
-            "source_ip": log["source_ip"],
-            "user_id": log["user_id"],
+            "source_ip": log["ip"],
+            "user_id": log["user"],
             "nb_echecs": nb_echecs,
         }
         return nb_echecs, alerte
@@ -116,7 +125,7 @@ class Analyseloger:
         return {
             "type": "log",
             "log": log,
-            "ip_blacklistee": log["source_ip"] in self.blacklist,
+            "ip_blacklistee": log["ip"] in self.blacklist,
             "nb_echecs": nb_echecs,
             "alerte": alerte,
         }
