@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 
 
-def exporter_audit(chemin: str | Path, variables_globales: dict, variables_locales: dict) -> None:
+def exporter_audit(
+    chemin: str | Path, variables_globales: dict, variables_locales: dict
+) -> None:
     """Exporte le nom et le type des variables des deux portées."""
 
     # On garde le nom et le type de chaque variable sans copier sa valeur.

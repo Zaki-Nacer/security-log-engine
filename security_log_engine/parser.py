@@ -10,6 +10,7 @@ FIELD_SEPARATOR = " | "
 USER_PREFIX = "user="
 NO_USER = "-"
 
+
 #Transforme une ligne de log en dictionnaire Python.
 class ParseurLog:
 
@@ -20,8 +21,8 @@ class ParseurLog:
         r"(?P<ip>[^:\s]+):(?P<port>\d{1,5})/(?P<proto>[A-Za-z]+)"
     )
 
-    #formate les lignes 
-    def traiter_ligne(self, ligne: str):
+    #formate les lignes
+    def traiter_ligne(self, ligne: str) -> dict | str | None:
         ligne = ligne.strip()
         if not ligne:
             return None
@@ -31,7 +32,7 @@ class ParseurLog:
             return ligne
 
     #lève les ValueError et découpe les lignes en 4
-    def convertir_ligne(self, ligne: str):
+    def convertir_ligne(self, ligne: str) -> dict:
         champs = ligne.strip().split(FIELD_SEPARATOR, maxsplit=4)
         if len(champs) != 5:
             raise ValueError(f"5 champs attendus : {ligne!r}")
@@ -45,22 +46,22 @@ class ParseurLog:
             "ip": connexion[0],
             "user": self._utilisateur(utilisateur),
             "payload": self._payload(payload),
-            "raw": ligne.strip(), #pour le débogage 
+            "raw": ligne.strip(),  #pour le débogage
         }
 
     # pour éviter les différences entre majuscule et minuscule 
-    def _niveau(self, champ: str):
+    def _niveau(self, champ: str) -> str:
         niveau = champ.strip().upper()
         if niveau not in self.NIVEAUX:
             raise ValueError(f"Niveau inconnu : {champ!r}")
         return niveau
 
-    #parseme la lignes et renvoie un tuple immuable 
-    def _connexion(self, champ: str):
+    #parseme la lignes et renvoie un tuple immuable
+    def _connexion(self, champ: str) -> tuple[str, int, str]:
         morceaux = self.REGEX_CONNEXION.fullmatch(champ.strip())
         if morceaux is None:
             raise ValueError(f"Connexion invalide : {champ!r}")
-        ip = str(ipaddress.IPv4Address(morceaux["ip"])) #lève l'erreur 
+        ip = str(ipaddress.IPv4Address(morceaux["ip"]))  #lève l'erreur
         protocole = morceaux["proto"].upper()
         if protocole not in self.PROTOCOLES:
             raise ValueError(f"Protocole inconnu : {protocole!r}")
@@ -72,14 +73,14 @@ class ParseurLog:
         return (ip, port, protocole)
 
     # recupère le nom de l'utilisateur, si il est vide alors retourne None
-    def _utilisateur(self, champ: str):
+    def _utilisateur(self, champ: str) -> str | None:
         champ = champ.strip()
         if not champ.startswith(USER_PREFIX):
             raise ValueError(f"Champ utilisateur invalide : {champ!r}")
         utilisateur = champ.removeprefix(USER_PREFIX).strip()
         return None if utilisateur in ("", NO_USER) else utilisateur
 
-    def _payload(self, champ: str) : 
+    def _payload(self, champ: str) -> dict | str:
         texte = champ.strip()
         if texte.startswith("{"):
             try:

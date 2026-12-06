@@ -25,6 +25,8 @@ import argparse
 import json
 import math
 import random
+import re
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
@@ -116,7 +118,9 @@ BLACKLIST_SIZE: Final[int] = 30
 
 #Tire `size` adresses IPv4 distinctes dans les réseaux /24 donnés
 #Renvoie un tuple d'IP (str)
-def ip_pool(rng: random.Random, networks: tuple[str, ...], size: int):
+def ip_pool(
+    rng: random.Random, networks: tuple[str, ...], size: int
+) -> tuple[str, ...]:
     candidates = [
         f"{network}.{host}"
         for network in networks
@@ -128,14 +132,18 @@ def ip_pool(rng: random.Random, networks: tuple[str, ...], size: int):
 #Prépare l'état partagé par toutes les fonctions de génération
 #Renvoie un dict : générateur aléatoire, horloge simulée, pools d'IP,
 #blacklist et taux d'attaque
-def create_context(seed: int = DEFAULT_SEED, attack_rate: float = DEFAULT_ATTACK_RATE):
+def create_context(
+    seed: int = DEFAULT_SEED, attack_rate: float = DEFAULT_ATTACK_RATE
+) -> dict[str, Any]:
     rng = random.Random(seed)
 
     # Les pools sont tirés en premier : pour une même graine, la
     # blacklist est identique quel que soit le nombre de lignes.
     internal_ips = ip_pool(rng, ("192.168.1", "192.168.2"), INTERNAL_CLIENTS)
     external_ips = ip_pool(rng, EXTERNAL_NETWORKS, EXTERNAL_CLIENTS)
-    attacker_pool = ip_pool(rng, EXTERNAL_NETWORKS, EXTERNAL_CLIENTS + ATTACKERS)
+    attacker_pool = ip_pool(
+        rng, EXTERNAL_NETWORKS, EXTERNAL_CLIENTS + ATTACKERS
+    )
     attacker_ips = tuple(
         ip for ip in attacker_pool if ip not in external_ips
     )[:ATTACKERS]
@@ -143,7 +151,9 @@ def create_context(seed: int = DEFAULT_SEED, attack_rate: float = DEFAULT_ATTACK
 
     # Moitié de la blacklist : attaquants connus (présents dans les logs) ;
     # autre moitié : IP qui n'apparaîtront jamais.
-    known = rng.sample(attacker_ips, min(BLACKLIST_SIZE // 2, len(attacker_ips)))
+    known = rng.sample(
+        attacker_ips, min(BLACKLIST_SIZE // 2, len(attacker_ips))
+    )
     unseen = (
         set(ip_pool(rng, EXTERNAL_NETWORKS, BLACKLIST_SIZE * 2))
         - set(attacker_pool)
@@ -166,14 +176,19 @@ def create_context(seed: int = DEFAULT_SEED, attack_rate: float = DEFAULT_ATTACK
 
 
 #Avance l'horloge simulée, renvoie l'horodatage ISO courant (str)
-def tick(ctx: dict, max_ms: int = 3000):
+def tick(ctx: dict, max_ms: int = 3000) -> str:
     ctx["clock"] += timedelta(milliseconds=ctx["rng"].randint(10, max_ms))
     return ctx["clock"].isoformat(timespec="seconds")
 
 
 #Assemble une ligne au format attendu par le parseur, renvoie un str
-def format_line(timestamp: str, level: str, connection: tuple[str, int, str],
-                user: str | None, payload: dict[str, Any] | str):
+def format_line(
+    timestamp: str,
+    level: str,
+    connection: tuple[str, int, str],
+    user: str | None,
+    payload: dict[str, Any] | str,
+) -> str:
     ip, port, protocol = connection
     body = json.dumps(payload) if isinstance(payload, dict) else payload
     return FIELD_SEPARATOR.join((
@@ -186,7 +201,7 @@ def format_line(timestamp: str, level: str, connection: tuple[str, int, str],
 
 
 #IP d'un client : interne, externe ou parfois attaquant connu
-def client_ip(ctx: dict):
+def client_ip(ctx: dict) -> str:
     rng = ctx["rng"]
     roll = rng.random()
     if roll < 0.6:
@@ -197,7 +212,7 @@ def client_ip(ctx: dict):
 
 
 #Requête HTTP : le niveau dépend du code de réponse
-def http_request(ctx: dict):
+def http_request(ctx: dict) -> str:
     rng = ctx["rng"]
     code = rng.choices(HTTP_CODES, HTTP_CODE_WEIGHTS)[0]
     if code >= 500:
@@ -220,7 +235,7 @@ def http_request(ctx: dict):
 
 
 #Connexion isolée, réussie ou échouée
-def login(ctx: dict, success: bool):
+def login(ctx: dict, success: bool) -> str:
     rng = ctx["rng"]
     port, protocol = rng.choice(LOGIN_SERVICES)
     if success:
@@ -234,7 +249,7 @@ def login(ctx: dict, success: bool):
 
 
 #Message système en chaîne brute (pas de JSON)
-def system_message(ctx: dict):
+def system_message(ctx: dict) -> str:
     rng = ctx["rng"]
     level = rng.choices(LEVELS, RAW_LEVEL_WEIGHTS)[0]
     message = rng.choice(RAW_MESSAGES[level]).format(
@@ -248,7 +263,7 @@ def system_message(ctx: dict):
 
 
 #Événement « ordinaire » (bruit de fond du trafic)
-def normal_event(ctx: dict):
+def normal_event(ctx: dict) -> str:
     roll = ctx["rng"].random()
     if roll < 0.55:
         return http_request(ctx)
@@ -261,7 +276,7 @@ def normal_event(ctx: dict):
 
 #Rafale d'échecs de connexion consécutifs depuis une même IP
 #Générateur : produit les lignes de l'attaque une par une
-def brute_force_burst(ctx: dict):
+def brute_force_burst(ctx: dict) -> Iterator[str]:
     rng = ctx["rng"]
     ip = rng.choice(ctx["attacker_ips"])
     if rng.random() < 0.7:
@@ -287,13 +302,13 @@ def brute_force_burst(ctx: dict):
 
 
 #Ligne volontairement invalide
-def malformed(ctx: dict):
+def malformed(ctx: dict) -> str:
     return ctx["rng"].choice(MALFORMED_TEMPLATES).format(ts=tick(ctx))
 
 
 #Flux infini d'événements : trafic normal mêlé d'anomalies
 #Générateur : utilise yield from pour insérer les rafales d'attaque
-def events(ctx: dict):
+def events(ctx: dict) -> Iterator[str]:
     blank_limit = BLANK_RATE
     malformed_limit = blank_limit + MALFORMED_RATE
     attack_limit = malformed_limit + ctx["attack_rate"]
@@ -310,7 +325,7 @@ def events(ctx: dict):
 
 
 #Produit exactement `nb_lines` lignes, à la demande
-def generate_lines(ctx: dict, nb_lines: int):
+def generate_lines(ctx: dict, nb_lines: int) -> Iterator[str]:
     yield from islice(events(ctx), nb_lines)
 
 
@@ -318,18 +333,33 @@ def generate_lines(ctx: dict, nb_lines: int):
 #name-001.log contient les lignes les plus anciennes ; avec files=1 le
 #fichier s'appelle simplement name.log
 #Renvoie la liste des chemins écrits
-def write_log_files(ctx: dict, nb_lines: int, output_dir: Path, name: str,
-                    files: int = 1):
+def write_log_files(
+    ctx: dict, nb_lines: int, output_dir: Path, name: str, files: int = 1
+) -> list[Path]:
     if files < 1:
         raise ValueError("Le nombre de fichiers doit être >= 1")
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    noms = [
+        f"{name}.log" if files == 1 else f"{name}-{index:03d}.log"
+        for index in range(1, files + 1)
+    ]
+    noms_attendus = set(noms)
+    ancien_nom = re.compile(rf"{re.escape(name)}(?:-\d{{3,}})?\.log")
+    for chemin in output_dir.iterdir():
+        if (
+            ancien_nom.fullmatch(chemin.name)
+            and chemin.name not in noms_attendus
+        ):
+            raise ValueError(
+                f"Ancien fichier détecté : {chemin}. Choisir un autre dossier."
+            )
+
     lines = generate_lines(ctx, nb_lines)
     per_file = math.ceil(nb_lines / files)
     written = []
 
-    for index in range(1, files + 1):
-        filename = f"{name}.log" if files == 1 else f"{name}-{index:03d}.log"
+    for filename in noms:
         path = output_dir / filename
         with path.open("w", encoding="utf-8", newline="\n") as file:
             for line in islice(lines, per_file):
@@ -339,7 +369,7 @@ def write_log_files(ctx: dict, nb_lines: int, output_dir: Path, name: str,
 
 
 #Écrit la blacklist (une IP par ligne, triée), renvoie le chemin écrit
-def write_blacklist(blacklist: frozenset[str], path: Path):
+def write_blacklist(blacklist: frozenset[str], path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="\n") as file:
         file.write("# IP blacklistées - générées par log_generator.py\n")
@@ -348,7 +378,7 @@ def write_blacklist(blacklist: frozenset[str], path: Path):
     return path
 
 
-def _build_arg_parser():
+def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Génère un jeu de données de logs synthétiques."
     )
@@ -373,7 +403,7 @@ def _build_arg_parser():
 
 
 #Point d'entrée en ligne de commande
-def main(argv: list[str] | None = None):
+def main(argv: list[str] | None = None) -> None:
     args = _build_arg_parser().parse_args(argv)
     if args.lines < 1:
         raise SystemExit("--lines doit être >= 1")
