@@ -2,12 +2,27 @@
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from datetime import datetime
+
+
+CHAMPS_ANALYSE = frozenset({"level", "ip", "user", "timestamp", "payload"})
+
+
+def _log_exploitable(log: object) -> bool:
+    if not isinstance(log, dict) or not CHAMPS_ANALYSE.issubset(log):
+        return False
+    return (
+        isinstance(log["level"], str)
+        and isinstance(log["ip"], str)
+        and (log["user"] is None or isinstance(log["user"], str))
+        and isinstance(log["timestamp"], (datetime, str))
+    )
 
 
 class Analyseloger:
     """Conserve l'état d'une analyse. Créer un objet par flux indépendant."""
 
-    def __init__(self, blacklist: Iterable[str], threshold: int):
+    def __init__(self, blacklist: Iterable[str], threshold: int) -> None:
         # Vérifier les paramètres avant de créer l'état de l'analyse.
         if isinstance(threshold, bool) or not isinstance(threshold, int):
             raise TypeError("Le seuil doit être un entier.")
@@ -37,9 +52,10 @@ class Analyseloger:
         # On crée un itérateur pour parcourir les logs un par un, sans créer une liste qui chargerait tout le flux en RAM.
         flux = iter(logs)
 
-
         while True:
             for log in flux:
+                if not _log_exploitable(log):
+                    continue
                 self.mettre_à_jour(log)
                 nb_echecs, alerte = self.detecter_force_brut(log)
                 yield self.preparer_resultat(log, nb_echecs, alerte)
@@ -56,8 +72,6 @@ class Analyseloger:
                 yield self.construire_bilan(comparaison)
                 return
 
-
-    
     def mettre_à_jour(self, log: dict) -> None:
         """Actualise les compteurs et les IP, quel que soit l'événement."""
 
@@ -67,12 +81,10 @@ class Analyseloger:
         #On rajoute l'ip dans les ip_actives si elle était pas déjà dedans (étant un set, il n'y aura pas de doublon)
         self.ip_actives.add(log["ip"])
 
-        # Si du coup l'information que la log nous donne est soit une erreur soit critical alors on rajoute juste cette ip dans le set d'ip_erreur 
+        # Si du coup l'information que la log nous donne est soit une erreur soit critical alors on rajoute juste cette ip dans le set d'ip_erreur
         # pour retenir quelle ip génère des erreurs
         if log["level"] in ("ERROR", "CRITICAL"):
             self.ip_erreur.add(log["ip"])
-
-
 
     def detecter_force_brut(self, log: dict) -> tuple[int, dict | None]:
         """Suit les échecs par IP-utilisateur et alerte une fois par série."""
@@ -84,19 +96,26 @@ class Analyseloger:
         if isinstance(payload, dict) and payload.get("event") in (
             "login_failed", "login_success"
         ):
+            resultat = (
+                "success" if payload["event"] == "login_success" else "failure"
+            )
             payload = {
                 **payload,
                 "event": "login",
-                "result": "success" if payload["event"] == "login_success" else "failure",
+                "result": resultat,
             }
 
         # Un événement système/réseau n'interrompt pas une série de logins.
         if not isinstance(payload, dict) or payload.get("event") != "login":
             return nb_echecs, None
 
-        if payload["result"] == "success":
+        resultat = payload.get("result")
+        if resultat == "success":
             self.echecs_par_couple[couple] = 0
             return 0, None
+
+        if resultat not in ("failure", "failed"):
+            return nb_echecs, None
 
         #Si c'est pas l'un des 2 cas du dessus alors c'est forcement une erreur donc on incrémente +1
         self.echecs_par_couple[couple] += 1
@@ -116,10 +135,9 @@ class Analyseloger:
         }
         return nb_echecs, alerte
 
-
-
     def preparer_resultat(
-        self, log: dict, nb_echecs: int, alerte: dict | None ) -> dict:
+        self, log: dict, nb_echecs: int, alerte: dict | None
+    ) -> dict:
         """Prépare le message du log courant, exploitable par le module 4."""
         #on rassemble le log et son analyse dans un même dictionnaire pour le module 4
         return {
@@ -153,4 +171,3 @@ class Analyseloger:
             "ip_erreur": set(self.ip_erreur),
             "comparaisons": comparaison,
         }
-
